@@ -1,0 +1,64 @@
+name: Build JARVIS Android APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Generate Android and Windows platform scaffolding
+        working-directory: flutter_app
+        run: flutter create --platforms=android,windows .
+
+      - name: Ensure Android permissions
+        working-directory: flutter_app
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("android/app/src/main/AndroidManifest.xml")
+          s = p.read_text()
+          for permission in [
+              '    <uses-permission android:name="android.permission.INTERNET"/>',
+              '    <uses-permission android:name="android.permission.RECORD_AUDIO"/>',
+          ]:
+              if permission not in s:
+                  s = s.replace("<application", permission + "\n    <application", 1)
+          p.write_text(s)
+          PY
+
+      - name: Install Flutter packages
+        working-directory: flutter_app
+        run: flutter pub get
+
+      - name: Build APK
+        working-directory: flutter_app
+        env:
+          API_BASE_URL: ${{ secrets.JARVIS_API_BASE_URL }}
+          APP_TOKEN: ${{ secrets.JARVIS_APP_TOKEN }}
+        run: |
+          if [ -z "$API_BASE_URL" ] || [ -z "$APP_TOKEN" ]; then
+            echo "Add JARVIS_API_BASE_URL and JARVIS_APP_TOKEN in GitHub Actions secrets before building."
+            exit 1
+          fi
+          flutter build apk --release \
+            --dart-define=JARVIS_API_BASE_URL="$API_BASE_URL" \
+            --dart-define=JARVIS_APP_TOKEN="$APP_TOKEN"
+
+      - name: Save APK for download
+        uses: actions/upload-artifact@v4
+        with:
+          name: jarvis-android-apk
+          path: flutter_app/build/app/outputs/flutter-apk/app-release.apk
+          if-no-files-found: error
